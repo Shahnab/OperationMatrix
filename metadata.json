@@ -1,0 +1,5 @@
+{
+  "name": "OperationMatrix",
+  "description": "A 3D visualization of 3x3 matrix operations using React Three Fiber, featuring a minimalistic black/white UI and orange bloom movement trails.",
+  "requestFramePermissions": []
+}
