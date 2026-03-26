@@ -9,7 +9,7 @@ import { OrbitControls, Grid, Trail, Html } from '@react-three/drei';
 import { EffectComposer, Bloom } from '@react-three/postprocessing';
 import * as THREE from 'three';
 import { animate } from 'framer-motion';
-import { Play, RotateCcw, Plus, Minus, X } from 'lucide-react';
+import { Play, RotateCcw, Plus, Minus, X, ChevronDown, ChevronUp, Maximize2 } from 'lucide-react';
 import * as math from 'mathjs';
 
 const multiplyMatrices = (a: number[], b: number[]) => {
@@ -564,19 +564,56 @@ const EigenDisplay = ({ data, color }: any) => {
   );
 };
 
+// ─── Operation button helper ────────────────────────────────────────────────
+const OPT_BUTTONS: { op: Operation; label: React.ReactNode; title: string }[] = [
+  { op: 'multiply',    label: <X size={18} />,                                          title: 'Multiply' },
+  { op: 'add',         label: <Plus size={18} />,                                        title: 'Add' },
+  { op: 'subtract',    label: <Minus size={18} />,                                       title: 'Subtract' },
+  { op: 'transpose',   label: <span className="font-serif italic font-bold text-base">T</span>,    title: 'Transpose' },
+  { op: 'invert',      label: <span className="font-serif italic font-bold text-sm">−1</span>,    title: 'Invert' },
+  { op: 'determinant', label: <span className="font-serif italic font-bold text-sm">|A|</span>,   title: 'Determinant' },
+  { op: 'cross',       label: <span className="font-serif italic font-bold text-base">×</span>,   title: 'Cross Product' },
+  { op: 'adjugate',    label: <span className="font-serif italic font-bold text-xs">Adj</span>,   title: 'Adjugate' },
+  { op: 'rank',        label: <span className="font-serif italic font-bold text-xs">Rk</span>,    title: 'Rank' },
+  { op: 'power',       label: <span className="font-serif italic font-bold text-xs">Aⁿ</span>,    title: 'Matrix Power' },
+  { op: 'eigen',       label: <span className="font-serif italic font-bold text-xs">λv</span>,    title: 'Eigen' },
+];
+
+// ─── Mobile Matrix Input (larger tap targets) ────────────────────────────────
+const MobileMatrixInput = ({ value, onChange, label, color, disabled = false }: any) => (
+  <div className={`flex flex-col items-center transition-opacity duration-300 ${disabled ? 'opacity-30 pointer-events-none' : ''}`}>
+    <div className="text-xs tracking-widest mb-2 font-semibold" style={{ color }}>{label}</div>
+    <div className="grid grid-cols-3 gap-2 p-3 bg-black/50 backdrop-blur-md border border-white/10 rounded-2xl">
+      {value.map((v: number | string, i: number) => (
+        <input
+          key={i}
+          type="number"
+          inputMode="numeric"
+          value={v}
+          onChange={(e) => {
+            const val = e.target.value;
+            const newArr = [...value];
+            if (val === '' || val === '-') { newArr[i] = val; onChange(newArr); return; }
+            const num = parseInt(val);
+            if (!isNaN(num) && num >= -99 && num <= 99) { newArr[i] = num; onChange(newArr); }
+          }}
+          onBlur={(e) => {
+            if (e.target.value === '' || e.target.value === '-') {
+              const newArr = [...value]; newArr[i] = 0; onChange(newArr);
+            }
+          }}
+          className="w-14 h-14 text-center bg-white/5 text-white border border-white/10 rounded-xl font-mono text-lg focus:outline-none focus:border-orange-500 focus:bg-orange-500/10 transition-all appearance-none [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+        />
+      ))}
+    </div>
+  </div>
+);
+
 export default function App() {
-  const [matrixA, setMatrixA] = useState([
-    1, 2, 2,
-    2, 1, 2,
-    2, 2, 1
-  ]);
-  const [matrixB, setMatrixB] = useState([
-    3, 0, 0,
-    0, 3, 0,
-    0, 0, 3
-  ]);
+  const [matrixA, setMatrixA] = useState([1, 2, 2, 2, 1, 2, 2, 2, 1]);
+  const [matrixB, setMatrixB] = useState([3, 0, 0, 0, 3, 0, 0, 0, 3]);
   const [matrixC, setMatrixC] = useState(Array(9).fill(0));
-  
+
   const [operation, setOperation] = useState<Operation>('multiply');
   const [step, setStep] = useState<'input' | 'animating' | 'result'>('input');
   const [progress, setProgress] = useState(0);
@@ -584,81 +621,160 @@ export default function App() {
   const [powerN, setPowerN] = useState<number | string>(2);
   const [eigenResult, setEigenResult] = useState<any>(null);
 
+  // Mobile bottom-sheet state
+  const [sheetOpen, setSheetOpen] = useState(true);
+  const touchStartY = useRef(0);
+
+  const handleSheetDragStart = (e: React.TouchEvent) => {
+    touchStartY.current = e.touches[0].clientY;
+  };
+  const handleSheetDragEnd = (e: React.TouchEvent) => {
+    const delta = e.changedTouches[0].clientY - touchStartY.current;
+    if (delta > 50) setSheetOpen(false);
+    else if (delta < -50) setSheetOpen(true);
+  };
+
   const cleanA = useMemo(() => matrixA.map(v => typeof v === 'number' ? v : 0), [matrixA]);
   const cleanB = useMemo(() => matrixB.map(v => typeof v === 'number' ? v : 0), [matrixB]);
+
+  const isUnary = ['transpose', 'invert', 'determinant', 'adjugate', 'rank', 'power', 'eigen'].includes(operation);
 
   useEffect(() => {
     setScalarResult(null);
     setEigenResult(null);
-
-    if (operation === 'multiply') {
-      setMatrixC(multiplyMatrices(cleanA, cleanB));
-    } else if (operation === 'add') {
-      setMatrixC(addMatrices(cleanA, cleanB));
-    } else if (operation === 'subtract') {
-      setMatrixC(subtractMatrices(cleanA, cleanB));
-    } else if (operation === 'transpose') {
-      setMatrixC(transposeMatrix(cleanA));
-    } else if (operation === 'invert') {
-      setMatrixC(invertMatrix(cleanA));
-    } else if (operation === 'determinant') {
-      setScalarResult(determinantMatrix(cleanA));
-      setMatrixC(cleanA);
-    } else if (operation === 'cross') {
-      setMatrixC(crossProductMatrices(cleanA, cleanB));
-    } else if (operation === 'adjugate') {
-      setMatrixC(adjugateMatrix(cleanA));
-    } else if (operation === 'rank') {
-      setScalarResult(rankMatrix(cleanA));
-      setMatrixC(cleanA);
-    } else if (operation === 'power') {
-      const p = typeof powerN === 'number' ? powerN : 1;
-      setMatrixC(powerMatrix(cleanA, p));
-    } else if (operation === 'eigen') {
-      setEigenResult(eigenMatrix(cleanA));
-      setMatrixC(cleanA);
-    }
+    if (operation === 'multiply')     setMatrixC(multiplyMatrices(cleanA, cleanB));
+    else if (operation === 'add')     setMatrixC(addMatrices(cleanA, cleanB));
+    else if (operation === 'subtract')setMatrixC(subtractMatrices(cleanA, cleanB));
+    else if (operation === 'transpose')setMatrixC(transposeMatrix(cleanA));
+    else if (operation === 'invert')  setMatrixC(invertMatrix(cleanA));
+    else if (operation === 'determinant') { setScalarResult(determinantMatrix(cleanA)); setMatrixC(cleanA); }
+    else if (operation === 'cross')   setMatrixC(crossProductMatrices(cleanA, cleanB));
+    else if (operation === 'adjugate')setMatrixC(adjugateMatrix(cleanA));
+    else if (operation === 'rank')    { setScalarResult(rankMatrix(cleanA)); setMatrixC(cleanA); }
+    else if (operation === 'power')   { const p = typeof powerN === 'number' ? powerN : 1; setMatrixC(powerMatrix(cleanA, p)); }
+    else if (operation === 'eigen')   { setEigenResult(eigenMatrix(cleanA)); setMatrixC(cleanA); }
   }, [cleanA, cleanB, operation, powerN]);
 
-  const isUnary = ['transpose', 'invert', 'determinant', 'adjugate', 'rank', 'power', 'eigen'].includes(operation);
-
-  const handleCalculate = () => {
-    if (step === 'animating') return;
-    setStep('animating');
-    setProgress(0);
-    animate(0, 1, {
-      duration: 2.5,
-      ease: "easeInOut",
-      onUpdate: (v) => setProgress(v),
-      onComplete: () => setStep('result')
-    });
-  };
-
-  const handleReset = () => {
+  const handleOpChange = (op: Operation) => {
+    if (op === 'eigen') setMatrixA([1, 2, 2, 2, 1, 2, 2, 2, 1]);
+    setOperation(op);
     setStep('input');
     setProgress(0);
   };
 
-  return (
-    <div className="w-full h-screen bg-[#050505] text-white overflow-hidden relative font-sans">
-      {/* 3D Canvas */}
-      <div className="absolute inset-0 z-0">
-        <Canvas camera={{ position: [12, 8, 12], fov: 45 }}>
-          <color attach="background" args={['#050505']} />
-          <ambientLight intensity={0.5} />
-          <directionalLight position={[10, 10, 10]} intensity={1} />
-          
-          <Grid infiniteGrid fadeDistance={50} sectionColor="#333" cellColor="#111" />
-          <axesHelper args={[10]} />
-          
-          <MatrixVisualizer a={cleanA} b={cleanB} c={matrixC} step={step} progress={progress} operation={operation} eigenResult={eigenResult} />
-          
-          <EffectComposer>
-            <Bloom luminanceThreshold={0.4} mipmapBlur intensity={1.0} />
-          </EffectComposer>
-          <OrbitControls makeDefault />
-        </Canvas>
-      </div>
+  const handleCalculate = () => {
+    if (step === 'animating') return;
+    setSheetOpen(false); // collapse → watch the 3D animation full-screen
+    setStep('animating');
+    setProgress(0);
+    animate(0, 1, {
+      duration: 2.5,
+      ease: 'easeInOut',
+      onUpdate: (v) => setProgress(v),
+      onComplete: () => { setStep('result'); setSheetOpen(true); }, // re-open for result
+    });
+  };
+
+  const handleReset = () => { setStep('input'); setProgress(0); setSheetOpen(true); };
+
+  // ── Shared Canvas ────────────────────────────────────────────────────────────
+  const canvas3d = (
+    <Canvas camera={{ position: [12, 8, 12], fov: 45 }} style={{ width: '100%', height: '100%' }}>
+      <color attach="background" args={['#050505']} />
+      <ambientLight intensity={0.5} />
+      <directionalLight position={[10, 10, 10]} intensity={1} />
+      <Grid infiniteGrid fadeDistance={50} sectionColor="#333" cellColor="#111" />
+      <axesHelper args={[10]} />
+      <MatrixVisualizer a={cleanA} b={cleanB} c={matrixC} step={step} progress={progress} operation={operation} eigenResult={eigenResult} />
+      <EffectComposer>
+        <Bloom luminanceThreshold={0.4} mipmapBlur intensity={1.0} />
+      </EffectComposer>
+      <OrbitControls makeDefault enablePan enableZoom enableRotate />
+    </Canvas>
+  );
+
+  // ── Operation buttons row ────────────────────────────────────────────────────
+  const opButtons = (
+    <div className="flex flex-wrap gap-2 justify-center">
+      {OPT_BUTTONS.map(({ op, label, title }) => (
+        <button
+          key={op}
+          onClick={() => handleOpChange(op)}
+          title={title}
+          className={`w-11 h-11 rounded-full flex items-center justify-center transition-all duration-300 select-none
+            ${operation === op
+              ? 'bg-orange-500 text-white shadow-[0_0_15px_rgba(255,170,0,0.5)]'
+              : 'bg-white/8 text-white/50 hover:bg-white/15 hover:text-white active:bg-orange-500/60'}`}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+
+  // ── Power N input ────────────────────────────────────────────────────────────
+  const powerInput = operation === 'power' && (
+    <div className="flex items-center justify-center gap-3 bg-black/30 px-4 py-2 rounded-xl border border-white/10">
+      <span className="text-white/60 text-sm font-mono">n =</span>
+      <input
+        type="number"
+        inputMode="numeric"
+        min={1} max={10}
+        value={powerN}
+        onChange={(e) => {
+          const val = e.target.value;
+          if (val === '') { setPowerN(''); return; }
+          const num = parseInt(val);
+          if (!isNaN(num) && num >= 1 && num <= 10) setPowerN(num);
+        }}
+        onBlur={() => { if (powerN === '') setPowerN(1); }}
+        className="w-16 h-10 text-center bg-white/5 text-white border border-white/10 rounded-lg font-mono text-base focus:outline-none focus:border-orange-500 appearance-none [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+      />
+    </div>
+  );
+
+  // ── Result area ──────────────────────────────────────────────────────────────
+  const resultArea = step === 'result' && (
+    <div className="flex flex-col items-center gap-4 w-full animate-in fade-in slide-in-from-bottom-4 duration-500">
+      {operation === 'eigen' ? (
+        <EigenDisplay data={eigenResult} color="#ffaa00" />
+      ) : operation === 'determinant' || operation === 'rank' ? (
+        <ScalarDisplay label="RESULT (ORANGE)" value={scalarResult} color="#ffaa00" />
+      ) : (
+        <MatrixDisplay label="RESULT C (ORANGE)" value={matrixC} color="#ffaa00" />
+      )}
+    </div>
+  );
+
+  // ── Calculate / Reset button ─────────────────────────────────────────────────
+  const actionButton = step === 'result' ? (
+    <button
+      onClick={handleReset}
+      className="flex items-center justify-center gap-2 w-full py-4 border border-white/30 text-white rounded-2xl font-bold tracking-wider hover:bg-white/10 active:bg-white/20 transition-colors bg-black/50"
+    >
+      <RotateCcw size={18} /> RESET
+    </button>
+  ) : (
+    <button
+      onClick={handleCalculate}
+      disabled={step === 'animating'}
+      className={`flex items-center justify-center gap-2 w-full py-4 rounded-2xl font-bold tracking-wider transition-all duration-300
+        ${step === 'animating'
+          ? 'bg-white/10 text-white/50 cursor-not-allowed'
+          : 'bg-white text-black hover:bg-orange-500 hover:text-white shadow-[0_0_20px_rgba(255,255,255,0.2)] hover:shadow-[0_0_30px_rgba(255,170,0,0.5)] active:bg-orange-600'}`}
+    >
+      <Play size={18} />
+      {step === 'animating' ? 'CALCULATING…' : 'CALCULATE'}
+    </button>
+  );
+
+  // ════════════════════════════════════════════════════════════════════════════
+  // DESKTOP layout (md+)
+  // ════════════════════════════════════════════════════════════════════════════
+  const desktopUI = (
+    <div className="hidden md:flex w-full h-screen bg-[#050505] text-white overflow-hidden relative font-sans">
+      {/* 3D Canvas fills entire background */}
+      <div className="absolute inset-0 z-0">{canvas3d}</div>
 
       {/* UI Overlay */}
       <div className="absolute top-0 left-0 w-full h-full pointer-events-none z-10 p-8 flex">
@@ -667,196 +783,189 @@ export default function App() {
             <h1 className="text-3xl font-light tracking-widest mb-2">OPERATION<span className="font-bold">MATRIX</span></h1>
             <p className="text-white/50 text-sm tracking-wider">3X3 MATRIX VISUALIZATION</p>
           </div>
-          
+
           <div className="flex flex-col items-center bg-black/20 backdrop-blur-sm border border-white/5 p-6 rounded-2xl">
             <div className="flex items-center gap-6">
-              <MatrixInput label="MATRIX A (WHITE)" value={matrixA} onChange={(v: number[]) => { setMatrixA(v); setStep('input'); setProgress(0); }} color="#ffffff" />
-              
-              <div className="flex flex-col items-center">
-                <div className="flex flex-wrap justify-center w-40 gap-2 mt-6">
-                  <button 
-                    onClick={() => { setOperation('multiply'); setStep('input'); setProgress(0); }} 
-                    className={`w-10 h-10 rounded-full flex items-center justify-center transition-all duration-300 ${operation === 'multiply' ? 'bg-orange-500 text-white shadow-[0_0_15px_rgba(255,170,0,0.5)]' : 'bg-white/5 text-white/40 hover:bg-white/10 hover:text-white/80'}`}
-                    title="Multiply"
-                  >
-                    <X size={20} />
-                  </button>
-                  <button 
-                    onClick={() => { setOperation('add'); setStep('input'); setProgress(0); }} 
-                    className={`w-10 h-10 rounded-full flex items-center justify-center transition-all duration-300 ${operation === 'add' ? 'bg-orange-500 text-white shadow-[0_0_15px_rgba(255,170,0,0.5)]' : 'bg-white/5 text-white/40 hover:bg-white/10 hover:text-white/80'}`}
-                    title="Add"
-                  >
-                    <Plus size={20} />
-                  </button>
-                  <button 
-                    onClick={() => { setOperation('subtract'); setStep('input'); setProgress(0); }} 
-                    className={`w-10 h-10 rounded-full flex items-center justify-center transition-all duration-300 ${operation === 'subtract' ? 'bg-orange-500 text-white shadow-[0_0_15px_rgba(255,170,0,0.5)]' : 'bg-white/5 text-white/40 hover:bg-white/10 hover:text-white/80'}`}
-                    title="Subtract"
-                  >
-                    <Minus size={20} />
-                  </button>
-                  <button 
-                    onClick={() => { setOperation('transpose'); setStep('input'); setProgress(0); }} 
-                    className={`w-10 h-10 rounded-full flex items-center justify-center transition-all duration-300 ${operation === 'transpose' ? 'bg-orange-500 text-white shadow-[0_0_15px_rgba(255,170,0,0.5)]' : 'bg-white/5 text-white/40 hover:bg-white/10 hover:text-white/80'}`}
-                    title="Transpose"
-                  >
-                    <span className="font-serif italic font-bold text-lg">T</span>
-                  </button>
-                  <button 
-                    onClick={() => { setOperation('invert'); setStep('input'); setProgress(0); }} 
-                    className={`w-10 h-10 rounded-full flex items-center justify-center transition-all duration-300 ${operation === 'invert' ? 'bg-orange-500 text-white shadow-[0_0_15px_rgba(255,170,0,0.5)]' : 'bg-white/5 text-white/40 hover:bg-white/10 hover:text-white/80'}`}
-                    title="Invert"
-                  >
-                    <span className="font-serif italic font-bold text-lg">−1</span>
-                  </button>
-                  <button 
-                    onClick={() => { setOperation('determinant'); setStep('input'); setProgress(0); }} 
-                    className={`w-10 h-10 rounded-full flex items-center justify-center transition-all duration-300 ${operation === 'determinant' ? 'bg-orange-500 text-white shadow-[0_0_15px_rgba(255,170,0,0.5)]' : 'bg-white/5 text-white/40 hover:bg-white/10 hover:text-white/80'}`}
-                    title="Determinant"
-                  >
-                    <span className="font-serif italic font-bold text-lg">|A|</span>
-                  </button>
-                  <button 
-                    onClick={() => { setOperation('cross'); setStep('input'); setProgress(0); }} 
-                    className={`w-10 h-10 rounded-full flex items-center justify-center transition-all duration-300 ${operation === 'cross' ? 'bg-orange-500 text-white shadow-[0_0_15px_rgba(255,170,0,0.5)]' : 'bg-white/5 text-white/40 hover:bg-white/10 hover:text-white/80'}`}
-                    title="Cross Product"
-                  >
-                    <span className="font-serif italic font-bold text-lg">×</span>
-                  </button>
-                  <button 
-                    onClick={() => { setOperation('adjugate'); setStep('input'); setProgress(0); }} 
-                    className={`w-10 h-10 rounded-full flex items-center justify-center transition-all duration-300 ${operation === 'adjugate' ? 'bg-orange-500 text-white shadow-[0_0_15px_rgba(255,170,0,0.5)]' : 'bg-white/5 text-white/40 hover:bg-white/10 hover:text-white/80'}`}
-                    title="Adjugate"
-                  >
-                    <span className="font-serif italic font-bold text-sm">Adj</span>
-                  </button>
-                  <button 
-                    onClick={() => { setOperation('rank'); setStep('input'); setProgress(0); }} 
-                    className={`w-10 h-10 rounded-full flex items-center justify-center transition-all duration-300 ${operation === 'rank' ? 'bg-orange-500 text-white shadow-[0_0_15px_rgba(255,170,0,0.5)]' : 'bg-white/5 text-white/40 hover:bg-white/10 hover:text-white/80'}`}
-                    title="Rank"
-                  >
-                    <span className="font-serif italic font-bold text-xs">Rk</span>
-                  </button>
-                  <button 
-                    onClick={() => { setOperation('power'); setStep('input'); setProgress(0); }} 
-                    className={`w-10 h-10 rounded-full flex items-center justify-center transition-all duration-300 ${operation === 'power' ? 'bg-orange-500 text-white shadow-[0_0_15px_rgba(255,170,0,0.5)]' : 'bg-white/5 text-white/40 hover:bg-white/10 hover:text-white/80'}`}
-                    title="Matrix Power"
-                  >
-                    <span className="font-serif italic font-bold text-sm">Aⁿ</span>
-                  </button>
-                  <button 
-                    onClick={() => { 
-                      setOperation('eigen'); 
-                      setMatrixA([1, 2, 2, 2, 1, 2, 2, 2, 1]);
-                      setStep('input'); 
-                      setProgress(0); 
-                    }} 
-                    className={`w-10 h-10 rounded-full flex items-center justify-center transition-all duration-300 ${operation === 'eigen' ? 'bg-orange-500 text-white shadow-[0_0_15px_rgba(255,170,0,0.5)]' : 'bg-white/5 text-white/40 hover:bg-white/10 hover:text-white/80'}`}
-                    title="Eigenvectors & Eigenvalues"
-                  >
-                    <span className="font-serif italic font-bold text-xs">λv</span>
-                  </button>
-                </div>
-                {operation === 'power' && (
-                  <div className="flex items-center justify-center gap-2 mt-3 bg-black/30 px-3 py-1.5 rounded-lg border border-white/10">
-                    <span className="text-white/60 text-xs font-mono">n =</span>
-                    <div className="relative group flex items-center hover:z-10">
-                      <input 
-                        type="text" 
-                        value={powerN} 
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          if (val === '') {
-                            setPowerN('');
-                            return;
-                          }
-                          const num = parseInt(val);
-                          if (!isNaN(num) && num >= 1 && num <= 10) {
-                            setPowerN(num);
-                          }
-                        }}
-                        onBlur={(e) => {
-                          if (e.target.value === '') setPowerN(1);
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === 'ArrowUp') {
-                            e.preventDefault();
-                            const num = parseInt(powerN as string) || 1;
-                            if (num < 10) setPowerN(num + 1);
-                          } else if (e.key === 'ArrowDown') {
-                            e.preventDefault();
-                            const num = parseInt(powerN as string) || 1;
-                            if (num > 1) setPowerN(num - 1);
-                          }
-                        }}
-                        className="w-12 bg-transparent border-b border-white/20 px-1 text-white text-center text-sm focus:outline-none focus:border-orange-500 pr-4"
-                      />
-                      <div className="absolute right-0 top-0 bottom-0 flex flex-col justify-center opacity-0 group-hover:opacity-100 transition-opacity z-10">
-                        <button 
-                          type="button"
-                          onMouseDown={(e) => { e.preventDefault(); const num = parseInt(powerN as string) || 1; if (num < 10) setPowerN(num + 1); }}
-                          className="text-white/40 hover:text-white text-[8px] h-1/2 w-4 flex items-center justify-center cursor-pointer"
-                        >▲</button>
-                        <button 
-                          type="button"
-                          onMouseDown={(e) => { e.preventDefault(); const num = parseInt(powerN as string) || 1; if (num > 1) setPowerN(num - 1); }}
-                          className="text-white/40 hover:text-white text-[8px] h-1/2 w-4 flex items-center justify-center cursor-pointer"
-                        >▼</button>
-                      </div>
-                    </div>
-                  </div>
-                )}
+              <MatrixInput
+                label="MATRIX A (WHITE)" value={matrixA} color="#ffffff"
+                onChange={(v: number[]) => { setMatrixA(v); setStep('input'); setProgress(0); }}
+              />
+
+              <div className="flex flex-col items-center gap-3">
+                <div className="flex flex-wrap justify-center w-40 gap-2 mt-6">{opButtons}</div>
+                {powerInput}
               </div>
 
-              <div className={`transition-all duration-500 ${isUnary ? 'opacity-20 pointer-events-none grayscale' : 'opacity-100'}`}>
-                <MatrixInput label="MATRIX B (GRAY)" value={matrixB} onChange={(v: number[]) => { setMatrixB(v); setStep('input'); setProgress(0); }} color="#aaaaaa" />
+              <div className={`transition-all duration-500 ${isUnary ? 'opacity-20 pointer-events-none grayscale' : ''}`}>
+                <MatrixInput
+                  label="MATRIX B (GRAY)" value={matrixB} color="#aaaaaa"
+                  onChange={(v: number[]) => { setMatrixB(v); setStep('input'); setProgress(0); }}
+                />
               </div>
             </div>
 
-            <div className="w-full h-px bg-white/10 my-6"></div>
+            <div className="w-full h-px bg-white/10 my-6" />
 
             <div className="flex flex-col items-center gap-6 w-full">
-              {step === 'input' || step === 'animating' ? (
-                <button 
-                  onClick={handleCalculate}
-                  disabled={step === 'animating'}
-                  className={`flex items-center justify-center gap-2 w-full py-4 rounded-xl font-bold tracking-wider transition-all duration-300 ${
-                    step === 'animating' 
-                      ? 'bg-white/10 text-white/50 cursor-not-allowed' 
-                      : 'bg-white text-black hover:bg-orange-500 hover:text-white shadow-[0_0_20px_rgba(255,255,255,0.2)] hover:shadow-[0_0_30px_rgba(255,170,0,0.5)]'
-                  }`}
-                >
-                  <Play size={18} />
-                  {step === 'animating' ? 'CALCULATING...' : 'CALCULATE'}
-                </button>
-              ) : (
-                <div className="flex flex-col items-center gap-6 w-full">
-                  {operation === 'eigen' ? (
-                    <EigenDisplay data={eigenResult} color="#ffaa00" />
-                  ) : operation === 'determinant' || operation === 'rank' ? (
-                    <ScalarDisplay label="RESULT (ORANGE)" value={scalarResult} color="#ffaa00" />
-                  ) : (
-                    <MatrixDisplay label="RESULT C (ORANGE)" value={matrixC} color="#ffaa00" />
-                  )}
-                  <button 
-                    onClick={handleReset}
-                    className="flex items-center justify-center gap-2 w-full py-4 border border-white/30 text-white rounded-xl font-bold tracking-wider hover:bg-white/10 transition-colors duration-300 bg-black/50"
-                  >
-                    <RotateCcw size={18} />
-                    RESET
-                  </button>
-                </div>
-              )}
+              {resultArea}
+              {actionButton}
             </div>
           </div>
         </div>
       </div>
 
-      {/* Footer */}
-      <div className="absolute bottom-6 right-8 pointer-events-auto z-20 text-white/30 text-sm tracking-widest font-light">
-        Shahnab
-      </div>
+      <div className="absolute bottom-6 right-8 z-20 text-white/30 text-sm tracking-widest font-light pointer-events-none">Shahnab</div>
     </div>
+  );
+
+  // ════════════════════════════════════════════════════════════════════════════
+  // MOBILE layout (< md)  — full-screen canvas + bottom sheet
+  // ════════════════════════════════════════════════════════════════════════════
+  const mobileUI = (
+    <div className="md:hidden fixed inset-0 bg-[#050505] text-white font-sans overflow-hidden">
+
+      {/* ── Full-screen 3D Canvas ── always in background ── */}
+      <div className="absolute inset-0 z-0">{canvas3d}</div>
+
+      {/* ── Header gradient overlay ── */}
+      <div className="absolute top-0 left-0 right-0 z-10 px-5 pt-6 pb-10 bg-gradient-to-b from-black/80 to-transparent pointer-events-none select-none">
+        <h1 className="text-2xl font-light tracking-widest">OPERATION<span className="font-bold">MATRIX</span></h1>
+        <p className="text-white/40 text-[11px] tracking-widest mt-0.5">3×3 MATRIX VISUALIZATION</p>
+      </div>
+
+      {/* ── 3D mode hint + open-sheet button (when sheet is closed) ── */}
+      <div
+        className={`absolute bottom-20 left-0 right-0 z-10 flex flex-col items-center gap-3 pointer-events-none transition-opacity duration-500 ${sheetOpen ? 'opacity-0' : 'opacity-100'}`}
+      >
+        <p className="text-white/25 text-[10px] tracking-widest">PINCH · DRAG · ROTATE</p>
+      </div>
+
+      {/* ── Animating pulse ring when calculating ── */}
+      {step === 'animating' && !sheetOpen && (
+        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-10 pointer-events-none">
+          <div className="w-24 h-24 rounded-full border border-orange-500/30 animate-ping" />
+        </div>
+      )}
+
+      {/* ── Bottom Sheet ── */}
+      <div
+        className="absolute bottom-0 left-0 right-0 z-30 flex flex-col"
+        style={{
+          transform: sheetOpen ? 'translateY(0)' : 'translateY(calc(100% - 68px))',
+          transition: 'transform 0.42s cubic-bezier(0.32, 0.72, 0, 1)',
+          maxHeight: '88vh',
+        }}
+      >
+        {/* Glass background — full sheet height */}
+        <div className="flex-1 flex flex-col bg-black/85 backdrop-blur-2xl rounded-t-3xl border-t border-x border-white/8 overflow-hidden">
+
+          {/* Drag handle strip — swipe up/down anywhere on this strip */}
+          <div
+            className="shrink-0 flex flex-col items-center pt-3 pb-2 cursor-grab select-none touch-none"
+            onTouchStart={handleSheetDragStart}
+            onTouchEnd={handleSheetDragEnd}
+            onClick={() => setSheetOpen(o => !o)}
+          >
+            <div className="w-9 h-1 rounded-full bg-white/20 mb-2" />
+            <div className="flex items-center justify-between w-full px-5">
+              <span className="text-white/40 text-[10px] tracking-widest font-medium">
+                {sheetOpen ? (step === 'result' ? 'RESULT' : 'CONFIGURE') : 'TAP TO CONFIGURE'}
+              </span>
+              <div className="text-white/30">
+                {sheetOpen ? <ChevronDown size={16} /> : <ChevronUp size={16} />}
+              </div>
+            </div>
+          </div>
+
+          {/* Scrollable sheet content */}
+          <div
+            className={`overflow-y-auto overscroll-contain px-4 pb-8 pt-2 flex flex-col gap-4 transition-opacity duration-300 ${sheetOpen ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}
+            style={{ WebkitOverflowScrolling: 'touch' } as any}
+          >
+            {/* Operation selector */}
+            <div className="bg-white/[0.03] border border-white/8 rounded-2xl p-4">
+              <p className="text-white/35 text-[10px] tracking-widest mb-3 text-center">OPERATION</p>
+              {opButtons}
+              {powerInput && <div className="mt-3 flex justify-center">{powerInput}</div>}
+            </div>
+
+            {/* Matrix inputs */}
+            <div className="bg-white/[0.03] border border-white/8 rounded-2xl p-4">
+              <p className="text-white/35 text-[10px] tracking-widest mb-4 text-center">INPUTS</p>
+              <div className="flex flex-col gap-5 items-center">
+                <MobileMatrixInput
+                  label="MATRIX A (WHITE)" value={matrixA} color="#ffffff"
+                  onChange={(v: number[]) => { setMatrixA(v); setStep('input'); setProgress(0); }}
+                />
+                {!isUnary && (
+                  <MobileMatrixInput
+                    label="MATRIX B (GRAY)" value={matrixB} color="#aaaaaa"
+                    onChange={(v: number[]) => { setMatrixB(v); setStep('input'); setProgress(0); }}
+                  />
+                )}
+              </div>
+            </div>
+
+            {/* Result */}
+            {step === 'result' && (
+              <div className="bg-orange-500/[0.07] border border-orange-500/25 rounded-2xl p-4 animate-in fade-in slide-in-from-bottom-2 duration-500">
+                <p className="text-orange-400/60 text-[10px] tracking-widest mb-4 text-center">RESULT</p>
+                {operation === 'eigen' ? (
+                  <EigenDisplay data={eigenResult} color="#ffaa00" />
+                ) : operation === 'determinant' || operation === 'rank' ? (
+                  <ScalarDisplay label="RESULT (ORANGE)" value={scalarResult} color="#ffaa00" />
+                ) : (
+                  <MatrixDisplay label="RESULT C (ORANGE)" value={matrixC} color="#ffaa00" />
+                )}
+              </div>
+            )}
+
+            {/* Action button */}
+            <div>
+              {step === 'result' ? (
+                <button
+                  onClick={handleReset}
+                  className="flex items-center justify-center gap-2 w-full py-4 border border-white/20 text-white rounded-2xl font-bold tracking-wider bg-black/40 active:bg-white/10 transition-colors"
+                >
+                  <RotateCcw size={18} /> RESET
+                </button>
+              ) : (
+                <button
+                  onClick={handleCalculate}
+                  disabled={step === 'animating'}
+                  className={`flex items-center justify-center gap-2 w-full py-4 rounded-2xl font-bold tracking-wider transition-all duration-300
+                    ${step === 'animating'
+                      ? 'bg-white/10 text-white/50 cursor-not-allowed'
+                      : 'bg-white text-black active:bg-orange-500 active:text-white shadow-[0_0_20px_rgba(255,255,255,0.15)]'}`}
+                >
+                  <Play size={18} />
+                  {step === 'animating' ? 'CALCULATING…' : 'CALCULATE'}
+                </button>
+              )}
+            </div>
+
+            <p className="text-center text-white/15 text-[10px] tracking-widest">Shahnab</p>
+          </div>
+
+        </div>
+      </div>
+
+      {/* ── Explore 3D floating button (visible when sheet is collapsed) ── */}
+      <button
+        onClick={() => setSheetOpen(true)}
+        className={`absolute bottom-20 right-4 z-20 flex items-center gap-1.5 px-4 py-2.5 bg-orange-500/90 text-white text-xs font-bold tracking-wider rounded-2xl shadow-[0_0_20px_rgba(255,170,0,0.4)] transition-all duration-500 ${sheetOpen ? 'opacity-0 pointer-events-none translate-y-2' : 'opacity-100 translate-y-0'}`}
+      >
+        <Maximize2 size={13} /> CONFIGURE
+      </button>
+
+    </div>
+  );
+
+  return (
+    <>
+      {desktopUI}
+      {mobileUI}
+    </>
   );
 }
 
